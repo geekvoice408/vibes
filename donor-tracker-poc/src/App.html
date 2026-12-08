@@ -1,0 +1,520 @@
+<script>
+(function () {
+  'use strict';
+
+  // ---------- server bridge ----------
+  function api(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      var runner = google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(function (err) { reject(new Error((err && err.message) || String(err))); });
+      runner[fn].apply(runner, args);
+    });
+  }
+
+  // ---------- state ----------
+  var S = { donors: [], donations: [], funds: [], options: {}, today: '', year: 0, summary: null, picked: {} };
+  var MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+  var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  // ---------- helpers ----------
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  var usd0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  var usd2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  function money(n) { return (Math.round(n) === n ? usd0 : usd2).format(n || 0); }
+  function moneyShort(n) { return usd0.format(n || 0); }
+  function fmtDate(iso) {
+    if (!iso) return '';
+    var p = iso.split('-');
+    return MONTH_NAMES[Number(p[1]) - 1].slice(0, 3) + ' ' + Number(p[2]) + ', ' + p[0];
+  }
+  function donorName(d) {
+    if (!d) return '(deleted donor)';
+    var person = [d.firstName, d.lastName].filter(Boolean).join(' ');
+    return d.organization ? d.organization : person;
+  }
+  function donorSubline(d) {
+    var person = [d.firstName, d.lastName].filter(Boolean).join(' ');
+    return d.organization && person ? person : (d.email || '');
+  }
+  function donorById(id) { return S.donors.filter(function (d) { return d.id === id; })[0]; }
+  function giftsFor(id) {
+    return S.donations.filter(function (g) { return g.donorId === id; })
+      .sort(function (a, b) { return b.date < a.date ? -1 : 1; });
+  }
+  function options(list, selected, blank) {
+    return (blank ? '<option value="">' + esc(blank) + '</option>' : '') +
+      list.map(function (v) { return '<option' + (v === selected ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join('');
+  }
+
+  var toastTimer;
+  function toast(msg, isError) {
+    var t = $('#toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (isError ? ' error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = 'toast'; }, isError ? 5000 : 2500);
+  }
+
+  // ---------- navigation ----------
+  function show(view) {
+    $$('.tabs button').forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.view === view)); });
+    $$('.view').forEach(function (v) { v.hidden = v.id !== 'view-' + view; });
+    if (view === 'donors') renderDonors();
+    if (view === 'gifts') renderGifts();
+    if (view === 'funds') renderFunds();
+  }
+  $$('.tabs button').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.view); }); });
+
+  // ---------- data loading ----------
+  function years() {
+    var ys = {};
+    ys[S.today.slice(0, 4)] = 1;
+    S.donations.forEach(function (g) { ys[g.date.slice(0, 4)] = 1; });
+    return Object.keys(ys).sort().reverse();
+  }
+
+  function refreshSummary() {
+    return api('getSummary', S.year).then(function (sum) { S.summary = sum; renderOverview(); });
+  }
+
+  function reload() {
+    return api('getBootstrap').then(function (data) {
+      S.donors = data.donors; S.donations = data.donations; S.funds = data.funds;
+      S.options = data.options; S.today = data.today;
+      if (!S.year) S.year = Number(S.today.slice(0, 4));
+      fillStaticSelects();
+      renderDonors(); renderGifts(); renderFunds();
+      return refreshSummary();
+    });
+  }
+
+  function fillStaticSelects() {
+    var ys = years();
+    $('#yearSelect').innerHTML = options(ys, String(S.year));
+    var gy = $('#giftYearFilter').value;
+    $('#giftYearFilter').innerHTML = '<option value="">All years</option>' + options(ys, gy || String(S.year));
+    var ff = $('#giftFundFilter').value;
+    $('#giftFundFilter').innerHTML = options(S.funds.map(function (f) { return f.name; }), ff, 'All funds');
+    var tf = $('#donorTypeFilter').value;
+    $('#donorTypeFilter').innerHTML = options(S.options.donorType, tf, 'All types');
+  }
+
+  $('#yearSelect').addEventListener('change', function (e) {
+    S.year = Number(e.target.value);
+    refreshSummary().catch(function (err) { toast(err.message, true); });
+  });
+
+  // ---------- overview ----------
+  function renderOverview() {
+    var s = S.summary;
+    if (!s) return;
+    $('#heroTotal').textContent = moneyShort(s.total);
+    var diff = s.total - s.lastYearTotal;
+    $('#heroCompare').innerHTML = s.lastYearTotal
+      ? '<strong>' + moneyShort(Math.abs(diff)) + (diff >= 0 ? ' more' : ' less') + '</strong> than all of ' + (s.year - 1) + ' (' + moneyShort(s.lastYearTotal) + ')'
+      : 'No gifts recorded for ' + (s.year - 1) + '.';
+
+    var max = Math.max.apply(null, s.byMonth.concat([1]));
+    $('#monthBars').innerHTML = s.byMonth.map(function (v, i) {
+      var h = v ? Math.max(4, Math.round((v / max) * 100)) : 2;
+      return '<div class="month" title="' + MONTH_NAMES[i] + ': ' + esc(money(v)) + '">' +
+        '<div class="month-bar' + (v ? '' : ' zero') + '" style="height:' + h + '%"></div>' +
+        '<span class="month-label" aria-hidden="true">' + MONTHS[i] + '</span></div>';
+    }).join('');
+
+    var stats = [
+      ['Gifts', s.giftCount],
+      ['Donors', s.donorCount],
+      ['Average gift', moneyShort(s.averageGift)],
+      ['First-time donors', s.newDonors],
+      ['Donors retained from ' + (s.year - 1), s.retentionRate === null ? '—' : s.retentionRate + '%']
+    ];
+    $('#stats').innerHTML = stats.map(function (x) { return '<div><dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd></div>'; }).join('');
+
+    var fundRows = s.byFund.filter(function (f) { return f.total || f.goal; });
+    $('#fundBreakdown').innerHTML = fundRows.length ? fundRows.map(function (f) {
+      var pct = f.goal ? Math.min(100, Math.round((f.total / f.goal) * 100)) : null;
+      var maxFund = Math.max.apply(null, s.byFund.map(function (x) { return x.total; }).concat([1]));
+      var width = pct !== null ? pct : Math.round((f.total / maxFund) * 100);
+      return '<div class="meter"><div class="meter-head"><span>' + esc(f.fund) + '</span><span>' + esc(moneyShort(f.total)) + '</span></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + width + '%"></div></div>' +
+        (f.goal ? '<div class="meter-goal">' + pct + '% of ' + esc(moneyShort(f.goal)) + ' goal</div>' : '') + '</div>';
+    }).join('') : '<p class="muted">No gifts in ' + s.year + ' yet.</p>';
+
+    var maxType = Math.max.apply(null, s.byDonorType.map(function (t) { return t.total; }).concat([1]));
+    $('#typeBreakdown').innerHTML = s.byDonorType.length ? s.byDonorType.map(function (t) {
+      return '<div class="meter"><div class="meter-head"><span>' + esc(t.type) + '</span><span>' + esc(moneyShort(t.total)) + '</span></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + Math.round((t.total / maxType) * 100) + '%;background:var(--sage)"></div></div></div>';
+    }).join('') : '<p class="muted">No gifts in ' + s.year + ' yet.</p>';
+
+    $('#topDonors').innerHTML = s.topDonors.length ? s.topDonors.map(function (d) {
+      return '<li><button class="link" data-profile="' + esc(d.donorId) + '">' + esc(d.name) + '</button><span>' + esc(money(d.total)) + '</span></li>';
+    }).join('') : '<li class="muted">No gifts in ' + s.year + ' yet.</li>';
+
+    $('#lapsed').innerHTML = s.lapsed.length ? s.lapsed.slice(0, 8).map(function (d) {
+      return '<li><span><button class="link" data-profile="' + esc(d.donorId) + '">' + esc(d.name) + '</button>' +
+        (d.doNotContact ? ' <span class="tag stop">Do not contact</span>' : '') + '</span>' +
+        '<span class="muted">' + esc(moneyShort(d.lastYearTotal)) + ' in ' + (s.year - 1) + '</span></li>';
+    }).join('') + (s.lapsed.length > 8 ? '<li class="muted">and ' + (s.lapsed.length - 8) + ' more</li>' : '')
+      : '<li class="muted">Everyone who gave in ' + (s.year - 1) + ' has given again.</li>';
+
+    var q = $('#thankQueueLink');
+    q.hidden = !s.unacknowledged;
+    q.textContent = s.unacknowledged + (s.unacknowledged === 1 ? ' gift needs' : ' gifts need') + ' a thank-you';
+  }
+
+  $('#thankQueueLink').addEventListener('click', function () {
+    $('#needsThanks').checked = true;
+    $('#giftYearFilter').value = '';
+    show('gifts');
+  });
+
+  document.addEventListener('click', function (e) {
+    var p = e.target.closest('[data-profile]');
+    if (p) { e.preventDefault(); openProfile(p.dataset.profile); }
+  });
+
+  // ---------- donors ----------
+  function renderDonors() {
+    var q = $('#donorSearch').value.trim().toLowerCase();
+    var type = $('#donorTypeFilter').value;
+    var totals = {}, last = {};
+    S.donations.forEach(function (g) {
+      totals[g.donorId] = (totals[g.donorId] || 0) + g.amount;
+      if (!last[g.donorId] || g.date > last[g.donorId]) last[g.donorId] = g.date;
+    });
+    var rows = S.donors.filter(function (d) {
+      if (type && d.donorType !== type) return false;
+      if (!q) return true;
+      return [d.firstName, d.lastName, d.organization, d.email, d.tribalAffiliation, d.city]
+        .join(' ').toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) { return donorName(a).localeCompare(donorName(b)); });
+
+    $('#donorRows').innerHTML = rows.map(function (d) {
+      var flags = (d.anonymous ? '<span class="tag">Anonymous</span> ' : '') + (d.doNotContact ? '<span class="tag stop">Do not contact</span>' : '');
+      return '<tr class="clickable" data-profile="' + esc(d.id) + '">' +
+        '<td class="name-cell"><strong>' + esc(donorName(d)) + '</strong><span class="muted">' + esc(donorSubline(d)) + '</span></td>' +
+        '<td>' + esc(d.donorType) + '</td>' +
+        '<td>' + esc(d.tribalAffiliation) + '</td>' +
+        '<td>' + esc([d.city, d.state].filter(Boolean).join(', ')) + '</td>' +
+        '<td class="num">' + esc(money(totals[d.id] || 0)) + '</td>' +
+        '<td>' + esc(fmtDate(last[d.id]) || '—') + '</td>' +
+        '<td>' + flags + '</td></tr>';
+    }).join('');
+    var empty = $('#donorEmpty');
+    empty.hidden = rows.length > 0;
+    empty.textContent = S.donors.length ? 'No donors match that search.' : 'No donors yet. Add your first donor to get started.';
+  }
+  $('#donorSearch').addEventListener('input', renderDonors);
+  $('#donorTypeFilter').addEventListener('change', renderDonors);
+
+  // ---------- gifts ----------
+  function filteredGifts() {
+    var y = $('#giftYearFilter').value, f = $('#giftFundFilter').value, needs = $('#needsThanks').checked;
+    return S.donations.filter(function (g) {
+      return (!y || g.date.slice(0, 4) === y) && (!f || g.fund === f) && (!needs || !g.acknowledged);
+    }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+  }
+
+  function renderGifts() {
+    var rows = filteredGifts();
+    $('#giftRows').innerHTML = rows.map(function (g) {
+      var d = donorById(g.donorId);
+      return '<tr>' +
+        '<td class="pick"><input type="checkbox" data-pick="' + esc(g.id) + '"' + (S.picked[g.id] ? ' checked' : '') + (g.acknowledged ? ' disabled' : '') + ' aria-label="Select gift"></td>' +
+        '<td>' + esc(fmtDate(g.date)) + '</td>' +
+        '<td><button class="link" data-profile="' + esc(g.donorId) + '">' + esc(donorName(d)) + '</button></td>' +
+        '<td class="num">' + esc(money(g.amount)) + '</td>' +
+        '<td>' + esc(g.fund) + '</td>' +
+        '<td>' + esc(g.type) + (g.campaign ? '<span class="muted"> · ' + esc(g.campaign) + '</span>' : '') + '</td>' +
+        '<td>' + (g.acknowledged ? esc(fmtDate(g.acknowledgedAt)) : '<span class="tag warn">Not yet</span>') + '</td>' +
+        '<td><button class="link" data-edit-gift="' + esc(g.id) + '">Edit</button></td></tr>';
+    }).join('');
+    var empty = $('#giftEmpty');
+    empty.hidden = rows.length > 0;
+    empty.textContent = $('#needsThanks').checked ? 'Every gift here has been thanked.' : 'No gifts match these filters.';
+    updatePicked();
+  }
+
+  function updatePicked() {
+    var n = Object.keys(S.picked).filter(function (k) { return S.picked[k]; }).length;
+    var b = $('#markThankedBtn');
+    b.disabled = !n;
+    b.textContent = n ? 'Mark ' + n + ' thanked' : 'Mark thanked';
+  }
+
+  ['#giftYearFilter', '#giftFundFilter', '#needsThanks'].forEach(function (s) { $(s).addEventListener('change', renderGifts); });
+  $('#giftRows').addEventListener('change', function (e) {
+    if (e.target.dataset.pick) { S.picked[e.target.dataset.pick] = e.target.checked; updatePicked(); }
+  });
+  $('#pickAll').addEventListener('change', function (e) {
+    filteredGifts().forEach(function (g) { if (!g.acknowledged) S.picked[g.id] = e.target.checked; });
+    renderGifts();
+  });
+  $('#giftRows').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-edit-gift]');
+    if (b) openGift(S.donations.filter(function (g) { return g.id === b.dataset.editGift; })[0]);
+  });
+  $('#markThankedBtn').addEventListener('click', function () {
+    var ids = Object.keys(S.picked).filter(function (k) { return S.picked[k]; });
+    var btn = this;
+    btn.disabled = true;
+    api('markAcknowledged', ids).then(function (updated) {
+      S.picked = {}; $('#pickAll').checked = false;
+      toast(updated.length + (updated.length === 1 ? ' gift' : ' gifts') + ' marked thanked');
+      return reload();
+    }).catch(function (err) { toast(err.message, true); updatePicked(); });
+  });
+
+  // ---------- funds ----------
+  function renderFunds() {
+    var y = String(S.year || '');
+    $('#fundList').innerHTML = S.funds.map(function (f) {
+      var total = S.donations.filter(function (g) { return g.fund === f.name && g.date.slice(0, 4) === y; })
+        .reduce(function (t, g) { return t + g.amount; }, 0);
+      var pct = f.goal ? Math.min(100, Math.round((total / f.goal) * 100)) : 0;
+      return '<article class="fund' + (f.active ? '' : ' inactive') + '">' +
+        '<h3><span>' + esc(f.name) + '</span><button class="link" data-edit-fund="' + esc(f.id) + '">Edit</button></h3>' +
+        '<p>' + esc(f.description || '') + (f.active ? '' : ' (not accepting gifts)') + '</p>' +
+        '<div class="meter-head"><span>' + y + '</span><span>' + esc(moneyShort(total)) + '</span></div>' +
+        (f.goal ? '<div class="meter-track"><div class="meter-fill" style="width:' + pct + '%"></div></div><div class="meter-goal">' + pct + '% of ' + esc(moneyShort(f.goal)) + ' goal</div>' : '<div class="meter-goal">No goal set</div>') +
+        '</article>';
+    }).join('');
+  }
+  $('#fundList').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-edit-fund]');
+    if (b) openFund(S.funds.filter(function (f) { return f.id === b.dataset.editFund; })[0]);
+  });
+
+  // ---------- forms ----------
+  function formError(form, msg) {
+    var el = $('.form-error', form);
+    el.textContent = msg || '';
+    el.hidden = !msg;
+  }
+  function busy(form, on) {
+    $$('button', form).forEach(function (b) { b.disabled = on; });
+  }
+  $$('dialog').forEach(function (dlg) {
+    dlg.addEventListener('click', function (e) {
+      if (e.target.closest('[data-close]')) dlg.close();
+    });
+  });
+
+  // Donor form
+  var donorForm = $('#donorForm');
+  var afterDonorSave = null;
+  function openDonor(d, then) {
+    afterDonorSave = then || null;
+    donorForm.reset();
+    formError(donorForm);
+    $('#donorDialogTitle').textContent = d ? 'Edit donor' : 'Add donor';
+    donorForm.donorType.innerHTML = options(S.options.donorType, d ? d.donorType : 'Individual');
+    donorForm.preferredContact.innerHTML = options(S.options.preferredContact, d ? d.preferredContact : '', '—');
+    ['id', 'firstName', 'lastName', 'organization', 'email', 'phone', 'address', 'city', 'state', 'zip', 'tribalAffiliation', 'notes']
+      .forEach(function (k) { donorForm[k].value = d ? (d[k] || '') : ''; });
+    donorForm.anonymous.checked = !!(d && d.anonymous);
+    donorForm.doNotContact.checked = !!(d && d.doNotContact);
+    $('[data-delete]', donorForm).hidden = !d;
+    $('#donorDialog').showModal();
+    (d ? donorForm.firstName : donorForm.firstName).focus();
+  }
+  donorForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var data = {};
+    ['id', 'firstName', 'lastName', 'organization', 'donorType', 'preferredContact', 'email', 'phone', 'address', 'city', 'state', 'zip', 'tribalAffiliation', 'notes']
+      .forEach(function (k) { data[k] = donorForm[k].value; });
+    data.state = data.state.toUpperCase();
+    data.anonymous = donorForm.anonymous.checked;
+    data.doNotContact = donorForm.doNotContact.checked;
+    if (!data.id) delete data.id;
+    busy(donorForm, true);
+    api('saveDonor', data).then(function (saved) {
+      $('#donorDialog').close();
+      toast('Donor saved');
+      var cb = afterDonorSave;
+      return reload().then(function () { if (cb) cb(saved); });
+    }).catch(function (err) { formError(donorForm, err.message); })
+      .then(function () { busy(donorForm, false); });
+  });
+  $('[data-delete]', donorForm).addEventListener('click', function () {
+    var id = donorForm.id.value;
+    var d = donorById(id);
+    if (!confirm('Delete ' + donorName(d) + '? This can\'t be undone.')) return;
+    busy(donorForm, true);
+    api('deleteDonor', id).then(function () {
+      $('#donorDialog').close(); toast('Donor deleted'); return reload();
+    }).catch(function (err) { formError(donorForm, err.message); })
+      .then(function () { busy(donorForm, false); });
+  });
+  $('#addDonorBtn').addEventListener('click', function () { openDonor(null); });
+
+  // Gift form
+  var giftForm = $('#giftForm');
+  function donorLabel(d) {
+    var extra = [d.organization && (d.firstName || d.lastName) ? [d.firstName, d.lastName].join(' ').trim() : '', d.email].filter(Boolean).join(', ');
+    return donorName(d) + (extra ? ' (' + extra + ')' : '');
+  }
+  function fillDonorOptions() {
+    $('#donorOptions').innerHTML = S.donors.slice().sort(function (a, b) { return donorName(a).localeCompare(donorName(b)); })
+      .map(function (d) { return '<option value="' + esc(donorLabel(d)) + '"></option>'; }).join('');
+  }
+  function syncDonorId() {
+    var v = giftForm.donorLookup.value;
+    var match = S.donors.filter(function (d) { return donorLabel(d) === v; })[0];
+    giftForm.donorId.value = match ? match.id : '';
+  }
+  function syncInKind() {
+    var on = giftForm.type.value === 'In-kind' || giftForm.method.value === 'In-kind';
+    $('[data-inkind]', giftForm).hidden = !on;
+  }
+  function openGift(g, donorId) {
+    giftForm.reset();
+    formError(giftForm);
+    fillDonorOptions();
+    $('#giftDialogTitle').textContent = g ? 'Edit gift' : 'Record a gift';
+    var activeFunds = S.funds.filter(function (f) { return f.active || (g && g.fund === f.name); }).map(function (f) { return f.name; });
+    giftForm.fund.innerHTML = options(activeFunds, g ? g.fund : activeFunds[0]);
+    giftForm.type.innerHTML = options(S.options.donationType, g ? g.type : 'One-time gift');
+    giftForm.method.innerHTML = options(S.options.method, g ? g.method : '', '—');
+    giftForm.id.value = g ? g.id : '';
+    var d = donorById(g ? g.donorId : donorId);
+    giftForm.donorLookup.value = d ? donorLabel(d) : '';
+    giftForm.donorId.value = d ? d.id : '';
+    giftForm.date.value = g ? g.date : S.today;
+    giftForm.amount.value = g ? g.amount : '';
+    ['campaign', 'inKindDescription', 'receiptNumber', 'notes'].forEach(function (k) { giftForm[k].value = g ? (g[k] || '') : ''; });
+    giftForm.acknowledged.checked = !!(g && g.acknowledged);
+    $('[data-delete]', giftForm).hidden = !g;
+    syncInKind();
+    $('#giftDialog').showModal();
+    (d ? giftForm.amount : giftForm.donorLookup).focus();
+  }
+  giftForm.donorLookup.addEventListener('input', syncDonorId);
+  giftForm.type.addEventListener('change', syncInKind);
+  giftForm.method.addEventListener('change', syncInKind);
+  giftForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    syncDonorId();
+    var data = {
+      donorId: giftForm.donorId.value, date: giftForm.date.value, amount: giftForm.amount.value,
+      fund: giftForm.fund.value, type: giftForm.type.value, method: giftForm.method.value,
+      campaign: giftForm.campaign.value, inKindDescription: giftForm.inKindDescription.value,
+      receiptNumber: giftForm.receiptNumber.value, notes: giftForm.notes.value,
+      acknowledged: giftForm.acknowledged.checked
+    };
+    if (giftForm.id.value) data.id = giftForm.id.value;
+    if (!data.donorId) { formError(giftForm, giftForm.donorLookup.value ? 'No donor matches that name. Pick one from the list or add a new donor.' : 'Pick a donor for this gift.'); return; }
+    busy(giftForm, true);
+    api('saveDonation', data).then(function () {
+      $('#giftDialog').close();
+      toast('Gift saved');
+      return reload();
+    }).catch(function (err) { formError(giftForm, err.message); })
+      .then(function () { busy(giftForm, false); });
+  });
+  $('[data-delete]', giftForm).addEventListener('click', function () {
+    if (!confirm('Delete this gift? This can\'t be undone.')) return;
+    busy(giftForm, true);
+    api('deleteDonation', giftForm.id.value).then(function () {
+      $('#giftDialog').close(); toast('Gift deleted'); return reload();
+    }).catch(function (err) { formError(giftForm, err.message); })
+      .then(function () { busy(giftForm, false); });
+  });
+  $('#newDonorFromGift').addEventListener('click', function () {
+    $('#giftDialog').close();
+    openDonor(null, function (saved) { openGift(null, saved.id); });
+  });
+  $('#recordGiftBtn').addEventListener('click', function () { openGift(null); });
+
+  // Fund form
+  var fundForm = $('#fundForm');
+  function openFund(f) {
+    fundForm.reset();
+    formError(fundForm);
+    $('#fundDialogTitle').textContent = f ? 'Edit fund' : 'Add fund';
+    fundForm.id.value = f ? f.id : '';
+    fundForm.name.value = f ? f.name : '';
+    fundForm.description.value = f ? f.description : '';
+    fundForm.goal.value = f && f.goal ? f.goal : '';
+    fundForm.active.checked = f ? f.active : true;
+    $('#fundDialog').showModal();
+    fundForm.name.focus();
+  }
+  fundForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var data = { name: fundForm.name.value, description: fundForm.description.value, goal: fundForm.goal.value || 0, active: fundForm.active.checked };
+    if (fundForm.id.value) data.id = fundForm.id.value;
+    busy(fundForm, true);
+    api('saveFund', data).then(function () {
+      $('#fundDialog').close(); toast('Fund saved'); return reload();
+    }).catch(function (err) { formError(fundForm, err.message); })
+      .then(function () { busy(fundForm, false); });
+  });
+  $('#addFundBtn').addEventListener('click', function () { openFund(null); });
+
+  // Donor profile
+  var profileId = null;
+  function openProfile(id) {
+    var d = donorById(id);
+    if (!d) return;
+    profileId = id;
+    var gifts = giftsFor(id);
+    var total = gifts.reduce(function (t, g) { return t + g.amount; }, 0);
+    $('#profileName').textContent = donorName(d);
+    $('#profileSub').textContent = [d.donorType, donorSubline(d)].filter(Boolean).join(', ');
+    var facts = [
+      ['Tribal affiliation', d.tribalAffiliation],
+      ['Email', d.email], ['Phone', d.phone],
+      ['Address', [d.address, [d.city, d.state].filter(Boolean).join(', '), d.zip].filter(Boolean).join(' ')],
+      ['Prefers', d.preferredContact],
+      ['Preferences', [d.anonymous ? 'Anonymous in public lists' : '', d.doNotContact ? 'Do not contact' : ''].filter(Boolean).join('; ')],
+      ['Notes', d.notes]
+    ].filter(function (x) { return x[1]; });
+    $('#profileFacts').innerHTML = facts.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd>'; }).join('') || '<dd class="muted">No contact details yet.</dd>';
+    $('#profileTotal').innerHTML = esc(money(total)) + '<span>given across ' + gifts.length + (gifts.length === 1 ? ' gift' : ' gifts') + '</span>';
+    $('#profileGifts').innerHTML = gifts.length ? gifts.map(function (g) {
+      return '<tr><td>' + esc(fmtDate(g.date)) + '</td><td class="num">' + esc(money(g.amount)) + '</td><td>' + esc(g.fund) + '</td><td>' +
+        (g.acknowledged ? 'Yes' : '<span class="tag warn">Not yet</span>') + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="muted">No gifts recorded yet.</td></tr>';
+    var dlg = $('#profileDialog');
+    if (!dlg.open) dlg.showModal();
+  }
+  $('#profileEdit').addEventListener('click', function () {
+    var d = donorById(profileId);
+    $('#profileDialog').close();
+    openDonor(d, function () { openProfile(profileId); });
+  });
+  $('#profileGift').addEventListener('click', function () {
+    $('#profileDialog').close();
+    openGift(null, profileId);
+  });
+
+  // ---------- export ----------
+  $$('[data-export]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var name = b.dataset.export;
+      b.disabled = true;
+      api('exportCsv', name).then(function (csv) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+        a.download = name.toLowerCase() + '-' + S.today + '.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+      }).catch(function (err) { toast(err.message, true); })
+        .then(function () { b.disabled = false; });
+    });
+  });
+
+  // ---------- start ----------
+  reload().then(function () { $('#loading').hidden = true; })
+    .catch(function (err) { $('#loading').textContent = err.message; });
+})();
+</script>

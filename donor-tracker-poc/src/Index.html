@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Donor Tracker</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-view="overview" aria-selected="true">Overview</button>
+      <button role="tab" data-view="donors">Donors</button>
+      <button role="tab" data-view="gifts">Gifts</button>
+      <button role="tab" data-view="funds">Funds</button>
+    </nav>
+    <button class="btn primary" id="recordGiftBtn">Record a gift</button>
+  </header>
+
+  <main id="main">
+    <!-- Overview -->
+    <section id="view-overview" class="view" aria-label="Overview">
+      <div class="hero">
+        <div class="hero-figure">
+          <label class="year-pick">
+            <span class="sr-only">Year</span>
+            <select id="yearSelect"></select>
+          </label>
+          <span class="hero-caption">raised so far</span>
+          <div class="hero-total" id="heroTotal">$0</div>
+          <p class="hero-compare" id="heroCompare"></p>
+        </div>
+        <div class="months" id="monthBars" aria-label="Giving by month"></div>
+      </div>
+
+      <dl class="stats" id="stats"></dl>
+
+      <div class="grid">
+        <section class="panel">
+          <h2>By fund</h2>
+          <div id="fundBreakdown"></div>
+        </section>
+        <section class="panel">
+          <h2>By donor type</h2>
+          <div id="typeBreakdown"></div>
+        </section>
+        <section class="panel">
+          <h2>Top donors this year</h2>
+          <ol class="rank" id="topDonors"></ol>
+        </section>
+        <section class="panel attention">
+          <h2>Reach out</h2>
+          <p class="panel-note">Gave last year, not yet this year.</p>
+          <ul class="plain" id="lapsed"></ul>
+          <button class="link" id="thankQueueLink"></button>
+        </section>
+      </div>
+    </section>
+
+    <!-- Donors -->
+    <section id="view-donors" class="view" hidden aria-label="Donors">
+      <div class="toolbar">
+        <input type="search" id="donorSearch" placeholder="Search name, email, organization, nation…" aria-label="Search donors">
+        <select id="donorTypeFilter" aria-label="Donor type"><option value="">All types</option></select>
+        <span class="spacer"></span>
+        <button class="btn" data-export="Donors">Export CSV</button>
+        <button class="btn primary" id="addDonorBtn">Add donor</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr>
+            <th>Name</th><th>Type</th><th>Tribal affiliation</th><th>Location</th>
+            <th class="num">Lifetime</th><th>Last gift</th><th></th>
+          </tr></thead>
+          <tbody id="donorRows"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="donorEmpty" hidden></p>
+    </section>
+
+    <!-- Gifts -->
+    <section id="view-gifts" class="view" hidden aria-label="Gifts">
+      <div class="toolbar">
+        <select id="giftYearFilter" aria-label="Year"></select>
+        <select id="giftFundFilter" aria-label="Fund"><option value="">All funds</option></select>
+        <label class="check"><input type="checkbox" id="needsThanks"> Needs a thank-you</label>
+        <span class="spacer"></span>
+        <button class="btn" id="markThankedBtn" disabled>Mark thanked</button>
+        <button class="btn" data-export="Donations">Export CSV</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr>
+            <th class="pick"><input type="checkbox" id="pickAll" aria-label="Select all"></th>
+            <th>Date</th><th>Donor</th><th class="num">Amount</th><th>Fund</th><th>Type</th><th>Thanked</th><th></th>
+          </tr></thead>
+          <tbody id="giftRows"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="giftEmpty" hidden></p>
+    </section>
+
+    <!-- Funds -->
+    <section id="view-funds" class="view" hidden aria-label="Funds">
+      <div class="toolbar">
+        <p class="toolbar-note">Funds are the programs a gift supports. Goals are per calendar year.</p>
+        <span class="spacer"></span>
+        <button class="btn primary" id="addFundBtn">Add fund</button>
+      </div>
+      <div id="fundList" class="fund-list"></div>
+    </section>
+  </main>
+
+  <!-- Donor form -->
+  <dialog id="donorDialog" aria-labelledby="donorDialogTitle">
+    <form id="donorForm" method="dialog" novalidate>
+      <h2 id="donorDialogTitle">Add donor</h2>
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label>First name<input name="firstName" autocomplete="off"></label>
+        <label>Last name<input name="lastName" autocomplete="off"></label>
+        <label class="wide">Organization or nation<input name="organization" autocomplete="off"></label>
+        <label>Donor type<select name="donorType"></select></label>
+        <label>Preferred contact<select name="preferredContact"><option value="">—</option></select></label>
+        <label>Email<input name="email" type="email" autocomplete="off"></label>
+        <label>Phone<input name="phone" type="tel" autocomplete="off"></label>
+        <label class="wide">Street address<input name="address" autocomplete="off"></label>
+        <label>City<input name="city" autocomplete="off"></label>
+        <div class="pair">
+          <label>State<input name="state" maxlength="2" autocomplete="off"></label>
+          <label>ZIP<input name="zip" autocomplete="off"></label>
+        </div>
+        <label class="wide">Tribal affiliation
+          <input name="tribalAffiliation" autocomplete="off">
+          <span class="hint">Optional. Record only what the donor has chosen to share, in their words.</span>
+        </label>
+        <label class="check wide"><input type="checkbox" name="anonymous"> Keep anonymous in public acknowledgments</label>
+        <label class="check wide"><input type="checkbox" name="doNotContact"> Do not contact for solicitations</label>
+        <label class="wide">Notes<textarea name="notes" rows="3"></textarea></label>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn danger" data-delete hidden>Delete donor</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save donor</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Gift form -->
+  <dialog id="giftDialog" aria-labelledby="giftDialogTitle">
+    <form id="giftForm" method="dialog" novalidate>
+      <h2 id="giftDialogTitle">Record a gift</h2>
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label class="wide">Donor
+          <input name="donorLookup" list="donorOptions" autocomplete="off" placeholder="Start typing a name">
+          <datalist id="donorOptions"></datalist>
+          <span class="hint"><button type="button" class="link" id="newDonorFromGift">Add a new donor</button></span>
+        </label>
+        <input type="hidden" name="donorId">
+        <label>Date<input name="date" type="date"></label>
+        <label>Amount (USD)<input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+        <label>Fund<select name="fund"></select></label>
+        <label>Gift type<select name="type"></select></label>
+        <label>Payment method<select name="method"><option value="">—</option></select></label>
+        <label>Campaign or appeal<input name="campaign" autocomplete="off" placeholder="e.g. Giving Tuesday"></label>
+        <label class="wide" data-inkind hidden>In-kind description
+          <input name="inKindDescription" autocomplete="off">
+          <span class="hint">Use fair market value as the amount.</span>
+        </label>
+        <label>Receipt number<input name="receiptNumber" autocomplete="off"></label>
+        <label class="check"><input type="checkbox" name="acknowledged"> Thank-you sent</label>
+        <label class="wide">Notes<textarea name="notes" rows="2"></textarea></label>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn danger" data-delete hidden>Delete gift</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save gift</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Fund form -->
+  <dialog id="fundDialog" aria-labelledby="fundDialogTitle">
+    <form id="fundForm" method="dialog" novalidate>
+      <h2 id="fundDialogTitle">Add fund</h2>
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label class="wide">Name<input name="name" autocomplete="off"></label>
+        <label class="wide">Description<input name="description" autocomplete="off"></label>
+        <label>Yearly goal (USD)<input name="goal" type="number" min="0" step="1"></label>
+        <label class="check"><input type="checkbox" name="active" checked> Accepting gifts</label>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save fund</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Donor profile -->
+  <dialog id="profileDialog" class="wide-dialog" aria-labelledby="profileName">
+    <div class="profile">
+      <div class="profile-head">
+        <div>
+          <h2 id="profileName"></h2>
+          <p class="profile-sub" id="profileSub"></p>
+        </div>
+        <button class="btn" data-close>Close</button>
+      </div>
+      <div class="profile-body">
+        <dl class="facts" id="profileFacts"></dl>
+        <div>
+          <div class="profile-total" id="profileTotal"></div>
+          <table class="data compact">
+            <thead><tr><th>Date</th><th class="num">Amount</th><th>Fund</th><th>Thanked</th></tr></thead>
+            <tbody id="profileGifts"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="profileEdit">Edit donor</button>
+        <span class="spacer"></span>
+        <button class="btn primary" id="profileGift">Record a gift</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="loading" id="loading">Loading donors…</div>
+
+  <?!= include('App'); ?>
+</body>
+</html>
