@@ -18,6 +18,7 @@
       <button role="tab" data-view="overview" aria-selected="true">Overview</button>
       <button role="tab" data-view="donors">Donors</button>
       <button role="tab" data-view="gifts">Gifts</button>
+      <button role="tab" data-view="grants">Grants</button>
       <button role="tab" data-view="funds">Funds</button>
     </nav>
     <button class="btn primary" id="recordGiftBtn">Record a gift</button>
@@ -59,6 +60,11 @@
           <p class="panel-note">Gave last year, not yet this year.</p>
           <ul class="plain" id="lapsed"></ul>
           <button class="link" id="thankQueueLink"></button>
+        </section>
+        <section class="panel span">
+          <h2>Grant deadlines</h2>
+          <p class="panel-note">Overdue and due in the next 60 days.</p>
+          <ul class="deadlines" id="overviewDeadlines"></ul>
         </section>
       </div>
     </section>
@@ -104,6 +110,41 @@
         </table>
       </div>
       <p class="empty" id="giftEmpty" hidden></p>
+    </section>
+
+    <!-- Grants -->
+    <section id="view-grants" class="view" hidden aria-label="Grants">
+      <dl class="stats" id="grantStats"></dl>
+      <div class="grant-layout">
+        <div>
+          <div class="toolbar">
+            <select id="grantStatusFilter" aria-label="Status">
+              <option value="open">In progress and awarded</option>
+              <option value="pipeline">Not yet decided</option>
+              <option value="awarded">Awarded and active</option>
+              <option value="done">Closed and declined</option>
+              <option value="">All grants</option>
+            </select>
+            <span class="spacer"></span>
+            <button class="btn" data-export="Grants">Export CSV</button>
+            <button class="btn primary" id="addGrantBtn">Add grant</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr>
+                <th>Grant</th><th>Status</th><th class="num">Requested</th><th class="num">Awarded</th><th class="num">Received</th><th>Next deadline</th>
+              </tr></thead>
+              <tbody id="grantRows"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="grantEmpty" hidden></p>
+        </div>
+        <section class="panel">
+          <h2>Deadlines</h2>
+          <p class="panel-note">Overdue and due in the next 60 days.</p>
+          <ul class="deadlines" id="grantDeadlines"></ul>
+        </section>
+      </div>
     </section>
 
     <!-- Funds -->
@@ -177,6 +218,10 @@
           <span class="hint">Use fair market value as the amount.</span>
         </label>
         <label>Receipt number<input name="receiptNumber" autocomplete="off"></label>
+        <label class="wide" data-grant-pick hidden>Grant this payment is for
+          <select name="grantId"></select>
+          <span class="hint">Only this funder's awarded grants are listed.</span>
+        </label>
         <label class="check"><input type="checkbox" name="acknowledged"> Thank-you sent</label>
         <label class="wide">Notes<textarea name="notes" rows="2"></textarea></label>
       </div>
@@ -210,6 +255,81 @@
     </form>
   </dialog>
 
+  <!-- Grant form -->
+  <dialog id="grantDialog" aria-labelledby="grantDialogTitle">
+    <form id="grantForm" method="dialog" novalidate>
+      <h2 id="grantDialogTitle">Add grant</h2>
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label class="wide">Grant name<input name="title" autocomplete="off" placeholder="e.g. 2027 Language Immersion Camp"></label>
+        <label class="wide">Funder
+          <input name="funderLookup" list="funderOptions" autocomplete="off" placeholder="Start typing a foundation, nation or agency">
+          <datalist id="funderOptions"></datalist>
+          <span class="hint"><button type="button" class="link" id="newFunderFromGrant">Add a new funder</button></span>
+        </label>
+        <input type="hidden" name="funderId">
+        <label>Status<select name="status"></select></label>
+        <label>Fund<select name="fund"></select></label>
+        <label>Amount requested<input name="amountRequested" type="number" min="0" step="1" inputmode="decimal"></label>
+        <label>Amount awarded<input name="amountAwarded" type="number" min="0" step="1" inputmode="decimal"></label>
+        <label>Application due<input name="applicationDue" type="date"></label>
+        <label>Submitted on<input name="submittedDate" type="date"></label>
+        <label>Decision on<input name="decisionDate" type="date"></label>
+        <span></span>
+        <label>Grant period starts<input name="startDate" type="date"></label>
+        <label>Grant period ends<input name="endDate" type="date"></label>
+        <label class="wide">Program officer or contact<input name="funderContact" autocomplete="off"></label>
+        <label class="wide">Restrictions and reporting terms<textarea name="restrictions" rows="2" placeholder="What the money can be used for, what the funder needs back"></textarea></label>
+        <label class="wide">Notes<textarea name="notes" rows="2"></textarea></label>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn danger" data-delete hidden>Delete grant</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save grant</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Grant detail -->
+  <dialog id="grantProfileDialog" class="wide-dialog" aria-labelledby="grantProfileTitle">
+    <div class="profile">
+      <div class="profile-head">
+        <div>
+          <h2 id="grantProfileTitle"></h2>
+          <p class="profile-sub" id="grantProfileSub"></p>
+        </div>
+        <button class="btn" data-close>Close</button>
+      </div>
+      <div class="profile-body">
+        <dl class="facts" id="grantFacts"></dl>
+        <div>
+          <div id="grantMoney"></div>
+          <h3 class="sub-head">Payments</h3>
+          <table class="data compact">
+            <thead><tr><th>Date</th><th class="num">Amount</th><th>Method</th><th>Thanked</th></tr></thead>
+            <tbody id="grantPayments"></tbody>
+          </table>
+          <h3 class="sub-head">Deadlines</h3>
+          <ul class="deadlines" id="grantProfileDeadlines"></ul>
+          <form id="deadlineForm" class="inline-form" novalidate>
+            <select name="kind" aria-label="Deadline type"></select>
+            <input name="dueDate" type="date" aria-label="Due date">
+            <input name="notes" placeholder="Note (optional)" aria-label="Note">
+            <button type="submit" class="btn">Add deadline</button>
+          </form>
+          <p class="form-error" id="deadlineError" role="alert" hidden></p>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="grantProfileEdit">Edit grant</button>
+        <span class="spacer"></span>
+        <button class="btn primary" id="grantProfilePay">Record a payment</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Donor profile -->
   <dialog id="profileDialog" class="wide-dialog" aria-labelledby="profileName">
     <div class="profile">
@@ -228,6 +348,10 @@
             <thead><tr><th>Date</th><th class="num">Amount</th><th>Fund</th><th>Thanked</th></tr></thead>
             <tbody id="profileGifts"></tbody>
           </table>
+          <div id="profileGrantsWrap" hidden>
+            <h3 class="sub-head">Grants</h3>
+            <ul class="plain" id="profileGrants"></ul>
+          </div>
         </div>
       </div>
       <div class="actions">

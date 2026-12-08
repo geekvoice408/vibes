@@ -20,7 +20,15 @@ organization's own Google account: no outside servers, no subscription.
 - **Gifts**: one-time, recurring, pledge payments, grants, in-kind (with a
   description and fair market value) and event gifts, tied to a fund and an
   optional campaign or appeal.
-- **Funds**: the programs gifts support. Seeded with General Operating,
+- **Grants**: track each application from idea to closeout (Prospect, Writing,
+  Submitted, Awarded, Active, Closed, Declined) with requested and awarded
+  amounts, grant period, program contact and restrictions. Payments are
+  recorded as gifts tied to the grant, so you can see awarded vs. received.
+  Each grant has its own deadlines (application, interim and final reports,
+  renewals, site visits) that you check off as you go; anything overdue or due
+  in the next 60 days shows on the Overview and Grants pages. Pipeline numbers:
+  pending requests, awarded this year, success rate, and money still to come.
+- **Funds**: the programs gifts and grants support. Seeded with General Operating,
   Language Revitalization, Youth & Scholarships, Elders Program,
   Food Sovereignty and Emergency Relief; rename or add your own.
 - **CSV export** of donors and gifts.
@@ -42,6 +50,7 @@ donor-tracker-poc/
     appsscript.json    manifest (V8, scopes, web app settings)
     Code.gs            doGet, menu, setup(), sample data, access check
     Api.gs             functions the browser calls (save/delete/summary/export)
+    Grants.gs          grants, grant deadlines, grant reporting
     Db.gs              Sheets table helpers, locking, date/formula handling
     Schema.gs          tab columns, picklists, default funds
     Index.html         page markup and dialogs
@@ -72,7 +81,9 @@ in-memory sheets, so it is a faithful check of the UI before you push.
    extension) and paste the contents in. Turn on
    **Project Settings → Show "appsscript.json"** and paste that too.
 3. Pick `setup` in the function dropdown and **Run**. Approve the permissions.
-4. Optional: run `loadSampleData` to see a populated dashboard. Delete those
+4. Optional: run `loadSampleData` to see a populated dashboard (it includes
+   sample grants; on a Sheet that already has the older sample data, run
+   `loadSampleGrants` instead). Delete those
    rows from the Sheet before going live.
 5. **Deploy → New deployment → Web app**. Open the URL it gives you.
 
@@ -89,6 +100,9 @@ npm run push
 Then run `setup` once from the editor and create the web app deployment
 as in steps 3–5 above. Later changes: `npm run push`, then
 **Deploy → Manage deployments → Edit → New version** to update the live URL.
+
+New tabs and columns (like Grants) are added to an existing Sheet
+automatically the next time the app loads, so updating never needs a re-setup.
 
 ## Who can see it
 
@@ -114,5 +128,6 @@ only through the app and the Sheet itself.
 - No receipt or thank-you letter generation yet. Natural next steps: merge
   into a Google Docs template, or send through Gmail from Apps Script.
 - No pledge schedules or recurring-gift tracking beyond tagging the gift type.
+- Grant deadlines aren't emailed or put on a calendar yet; they show in the app.
 - Not a substitute for an accountant's review of how gifts are recorded for
   tax receipts.

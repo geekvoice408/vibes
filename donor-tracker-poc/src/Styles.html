@@ -159,6 +159,36 @@
   .name-cell .muted { display: block; font-size: 13px; }
   .empty { text-align: center; color: var(--muted); padding: 40px 0; }
 
+  .panel.span { grid-column: 1 / -1; }
+  .grant-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+  .next-dl { display: flex; flex-direction: column; font-size: 14px; }
+  .next-dl .muted { font-size: 13px; }
+  .next-dl.late .muted { color: var(--clay); font-weight: 600; }
+  .deadlines { list-style: none; margin: 0; padding: 0; }
+  .deadlines li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 4px 12px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .deadlines li:last-child { border-bottom: 0; }
+  .deadlines input[type="checkbox"] { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--river); cursor: pointer; }
+  .deadlines .dl-main { min-width: 0; }
+  .deadlines .dl-main button { text-align: left; }
+  .deadlines .dl-kind { display: block; font-size: 13px; color: var(--muted); }
+  .deadlines .dl-date { font-weight: 600; white-space: nowrap; font-size: 14px; }
+  .deadlines .overdue .dl-date { color: var(--clay); }
+  .deadlines .done .dl-main, .deadlines .done .dl-date { color: var(--muted); text-decoration: line-through; }
+  .deadlines .dl-x { font-size: 13px; color: var(--muted); }
+  .status { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
+  .status.s-Prospect, .status.s-Writing { background: #e6ecef; color: #3d5560; }
+  .status.s-Submitted { background: var(--ochre-soft); color: #7a5413; }
+  .status.s-Awarded, .status.s-Active { background: var(--sage-soft); color: var(--river-deep); }
+  .status.s-Closed { background: #eceeed; color: var(--muted); }
+  .status.s-Declined { background: #f3dfda; color: var(--clay); }
+  .sub-head { font-size: 14px; font-weight: 700; margin: 22px 0 8px; }
+  dialog form.inline-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 0; }
+  .inline-form input[name="notes"] { flex: 1 1 140px; }
+  .money-row { display: flex; gap: 28px; flex-wrap: wrap; margin-bottom: 6px; }
+  .money-row div { display: flex; flex-direction: column; }
+  .money-row span { font-size: 13px; color: var(--muted); }
+  .money-row strong { font-size: 22px; }
+
   .fund-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
   .fund { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 18px 20px; }
   .fund.inactive { opacity: .6; }
@@ -214,6 +244,7 @@
     .stats { grid-template-columns: repeat(2, 1fr); }
     .stats div { border-left: 0; padding: 12px 0; }
     .grid { grid-template-columns: 1fr; }
+    .grant-layout { grid-template-columns: minmax(0, 1fr); }
     .form-grid { grid-template-columns: 1fr; }
     .profile-body { grid-template-columns: 1fr; }
   }

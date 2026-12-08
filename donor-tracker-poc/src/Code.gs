@@ -23,6 +23,7 @@ function onOpen() {
     .createMenu(APP_NAME)
     .addItem('Set up / repair tabs', 'setup')
     .addItem('Load sample data', 'loadSampleData')
+    .addItem('Load sample grants', 'loadSampleGrants')
     .addToUi();
 }
 
@@ -56,30 +57,7 @@ function setup() {
   if (!ss) ss = SpreadsheetApp.create(APP_NAME + ' Data');
   props.setProperty(SPREADSHEET_ID_KEY, ss.getId());
 
-  Object.keys(SCHEMA).forEach(function (name) {
-    let sheet = ss.getSheetByName(name);
-    if (!sheet) sheet = ss.insertSheet(name);
-    const cols = SCHEMA[name];
-    const existing = sheet.getLastColumn() > 0
-      ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String)
-      : [];
-    if (existing.filter(String).length === 0) {
-      sheet.getRange(1, 1, 1, cols.length).setValues([cols]);
-    } else {
-      // Columns are positional; only allow appending new ones.
-      cols.forEach(function (c, i) {
-        if (existing[i] && existing[i] !== c) {
-          throw new Error('Tab "' + name + '" column ' + (i + 1) + ' is "' + existing[i] + '", expected "' + c + '". Fix the header row and re-run setup.');
-        }
-      });
-      if (existing.length < cols.length) {
-        sheet.getRange(1, existing.length + 1, 1, cols.length - existing.length)
-          .setValues([cols.slice(existing.length)]);
-      }
-    }
-    sheet.setFrozenRows(1);
-    sheet.getRange(1, 1, 1, cols.length).setFontWeight('bold');
-  });
+  ensureTabs_(ss);
 
   // Remove the default empty "Sheet1" if we created everything else.
   const blank = ss.getSheetByName('Sheet1');
@@ -91,6 +69,48 @@ function setup() {
     });
   }
   return ss.getUrl();
+}
+
+/**
+ * Creates any missing tabs and appends any missing header columns, so a Sheet
+ * set up with an older version picks up new features (like Grants) on its own.
+ * Returns true if anything changed.
+ */
+function ensureTabs_(ss) {
+  let changed = false;
+  Object.keys(SCHEMA).forEach(function (name) {
+    let sheet = ss.getSheetByName(name);
+    if (!sheet) { sheet = ss.insertSheet(name); changed = true; }
+    const cols = SCHEMA[name];
+    const existing = sheet.getLastColumn() > 0
+      ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String)
+      : [];
+    if (existing.filter(String).length === 0) {
+      sheet.getRange(1, 1, 1, cols.length).setValues([cols]);
+      changed = true;
+    } else {
+      // Columns are positional; only allow appending new ones.
+      cols.forEach(function (c, i) {
+        if (existing[i] && existing[i] !== c) {
+          throw new Error('Tab "' + name + '" column ' + (i + 1) + ' is "' + existing[i] + '", expected "' + c + '". Fix the header row and re-run setup.');
+        }
+      });
+      // Header length ignores blank trailing cells (data rows may be wider).
+      let headerLen = existing.length;
+      while (headerLen > 0 && !existing[headerLen - 1]) headerLen--;
+      if (headerLen < cols.length) {
+        sheet.getRange(1, headerLen + 1, 1, cols.length - headerLen)
+          .setValues([cols.slice(headerLen)]);
+        changed = true;
+      }
+    }
+    if (changed) {
+      sheet.setFrozenRows(1);
+      sheet.getRange(1, 1, 1, cols.length).setFontWeight('bold');
+    }
+  });
+
+  return changed;
 }
 
 /** Adds a handful of fictional donors and gifts so the dashboard has something to show. */
@@ -125,6 +145,75 @@ function loadSampleData() {
         acknowledgedAt: g[7] ? g[1] + '-' + g[2] : '', createdAt: nowIso_(), updatedAt: nowIso_()
       });
     });
-    return { donors: donors.length, donations: gifts.length };
+    const grants = addSampleGrants_();
+    return { donors: donors.length, donations: gifts.length, grants: grants };
   });
+}
+
+/**
+ * Adds fictional grants on top of the sample donors. Safe to run on a Sheet
+ * that already has the original sample data: it reuses those funders, links
+ * their existing grant payments, and skips grants that are already there.
+ */
+function loadSampleGrants() {
+  return withLock_(addSampleGrants_);
+}
+
+function addSampleGrants_() {
+  const today = today_();
+  const year = Number(today.slice(0, 4));
+  const donors = readTable_('Donors');
+  const funder = function (org, type, email, city, state) {
+    const found = donors.filter(function (d) { return d.organization === org; })[0];
+    if (found) return found;
+    const rec = { id: newId_('dnr'), organization: org, donorType: type, email: email, city: city, state: state, preferredContact: 'Email', createdAt: nowIso_(), updatedAt: nowIso_() };
+    insertRecord_('Donors', rec);
+    donors.push(rec);
+    return rec;
+  };
+  const tribe = funder('Example Tribal Nation', 'Tribal Nation', 'grants@example.gov', 'Reno', 'NV');
+  const nwcf = funder('Northwest Community Foundation', 'Foundation', 'programs@example.org', 'Portland', 'OR');
+  const family = funder('Sample Family Foundation', 'Foundation', 'info@example.com', 'Spokane', 'WA');
+  const state = funder('Example State Arts Commission', 'Government', 'grants@example.wa.gov', 'Olympia', 'WA');
+
+  const existingTitles = readTable_('Grants').map(function (g) { return g.title; });
+  const specs = [
+    { f: tribe, title: year + ' Community Gardens', fund: 'Food Sovereignty', status: 'Active', req: 30000, award: 25000,
+      submitted: (year - 1) + '-11-15', decision: year + '-02-01', start: year + '-03-01', end: year + '-12-31',
+      deadlines: [['Interim report', year + '-07-15', true], ['Final report', addDays_(today, 40), false]] },
+    { f: nwcf, title: 'Language Nest Expansion', fund: 'Language Revitalization', status: 'Awarded', req: 15000, award: 15000,
+      submitted: year + '-05-01', decision: year + '-08-20', start: year + '-09-01', end: (year + 1) + '-08-31',
+      deadlines: [['Interim report', addDays_(today, 18), false], ['Final report', (year + 1) + '-09-30', false]] },
+    { f: family, title: 'Elders Winter Meals', fund: 'Elders Program', status: 'Submitted', req: 8000, award: 0,
+      submitted: addDays_(today, -20), deadlines: [] },
+    { f: state, title: 'Youth Beadwork & Regalia Workshops', fund: 'Youth & Scholarships', status: 'Writing', req: 12000, award: 0,
+      due: addDays_(today, 9), deadlines: [] },
+    { f: family, title: (year - 1) + ' Scholarship Match', fund: 'Youth & Scholarships', status: 'Declined', req: 5000, award: 0,
+      submitted: (year - 1) + '-09-01', decision: year + '-01-10', deadlines: [] }
+  ];
+  let added = 0;
+  specs.forEach(function (s) {
+    if (existingTitles.indexOf(s.title) >= 0) return;
+    const g = {
+      id: newId_('grt'), funderId: s.f.id, title: s.title, fund: s.fund, status: s.status,
+      amountRequested: s.req, amountAwarded: s.award, applicationDue: s.due || '',
+      submittedDate: s.submitted || '', decisionDate: s.decision || '', startDate: s.start || '', endDate: s.end || '',
+      funderContact: '', restrictions: '', notes: '', createdAt: nowIso_(), updatedAt: nowIso_()
+    };
+    insertRecord_('Grants', g);
+    added++;
+    const dl = s.deadlines.slice();
+    if (s.due) dl.push(['Application', s.due, false]);
+    dl.forEach(function (d) {
+      insertRecord_('GrantDeadlines', { id: newId_('ddl'), grantId: g.id, kind: d[0], dueDate: d[1], done: d[2], doneDate: d[2] ? d[1] : '', notes: '' });
+    });
+    // Link this funder's unlinked grant payments for the same fund to the new grant.
+    readTable_('Donations').filter(function (d) {
+      return d.donorId === s.f.id && d.type === 'Grant' && d.fund === s.fund && !d.grantId;
+    }).forEach(function (d) {
+      d.grantId = g.id;
+      updateRecord_('Donations', d.id, d);
+    });
+  });
+  return added;
 }
