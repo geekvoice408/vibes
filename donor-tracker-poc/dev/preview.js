@@ -15,7 +15,7 @@ const gas = createGas();
 gas.setup();
 gas.loadSampleData();
 
-const CALLABLE = new Set(['getBootstrap', 'saveDonor', 'deleteDonor', 'saveDonation', 'deleteDonation', 'markAcknowledged', 'saveFund', 'getSummary', 'exportCsv']);
+const CALLABLE = new Set(['getBootstrap', 'saveDonor', 'deleteDonor', 'saveDonation', 'deleteDonation', 'markAcknowledged', 'saveFund', 'getSummary', 'exportCsv', 'saveGrant', 'deleteGrant', 'saveDeadline', 'setDeadlineDone', 'deleteDeadline']);
 
 // Stand-in for google.script.run that calls this server over fetch.
 const SHIM = `<script>

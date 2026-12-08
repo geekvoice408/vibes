@@ -5,10 +5,13 @@
 
 function getBootstrap() {
   assertAllowed_();
+  withLock_(function () { ensureTabs_(getSpreadsheet_()); });
   return {
     donors: readTable_('Donors'),
     donations: readTable_('Donations'),
     funds: readTable_('Funds'),
+    grants: readTable_('Grants'),
+    deadlines: readTable_('GrantDeadlines'),
     options: OPTIONS,
     today: today_(),
     user: Session.getActiveUser().getEmail() || ''
@@ -38,6 +41,10 @@ function deleteDonor(id) {
     const gifts = readTable_('Donations').filter(function (g) { return g.donorId === id; });
     if (gifts.length) {
       throw new Error('This donor has ' + gifts.length + ' recorded gift(s). Delete or reassign them first, or mark the donor "Do not contact" instead.');
+    }
+    const grants = readTable_('Grants').filter(function (g) { return g.funderId === id; });
+    if (grants.length) {
+      throw new Error('This funder has ' + grants.length + ' grant(s) on file. Delete those first.');
     }
     deleteRecord_('Donors', id);
     return id;
@@ -69,6 +76,12 @@ function saveDonation(input) {
   const g = cleanDonation_(input);
   return withLock_(function () {
     if (!getRecord_('Donors', g.donorId)) throw new Error('Pick a donor for this gift.');
+    if (g.grantId) {
+      const grant = getRecord_('Grants', g.grantId);
+      if (!grant) throw new Error('That grant no longer exists.');
+      if (grant.funderId !== g.donorId) throw new Error('That grant is from a different funder than this gift.');
+      if (AWARDED_STATUSES.indexOf(grant.status) < 0) throw new Error('Mark the grant Awarded before recording payments against it.');
+    }
     if (g.id) {
       const existing = getRecord_('Donations', g.id);
       if (!existing) throw new Error('Gift not found.');
@@ -108,6 +121,7 @@ function markAcknowledged(ids) {
 function cleanDonation_(input) {
   const g = {};
   SCHEMA.Donations.forEach(function (c) { if (input && input[c] !== undefined) g[c] = input[c]; });
+  if (!g.grantId) g.grantId = '';
   ['fund', 'campaign', 'inKindDescription', 'receiptNumber', 'notes'].forEach(function (c) {
     if (typeof g[c] === 'string') g[c] = g[c].trim();
   });
@@ -151,11 +165,13 @@ function saveFund(input) {
       const old = getRecord_('Funds', f.id);
       if (!old) throw new Error('Fund not found.');
       updateRecord_('Funds', f.id, f);
-      // Keep gift history pointing at the renamed fund.
+      // Keep gifts and grants pointing at the renamed fund.
       if (old.name !== f.name) {
-        readTable_('Donations').filter(function (g) { return g.fund === old.name; }).forEach(function (g) {
-          g.fund = f.name;
-          updateRecord_('Donations', g.id, g);
+        ['Donations', 'Grants'].forEach(function (tab) {
+          readTable_(tab).filter(function (r) { return r.fund === old.name; }).forEach(function (r) {
+            r.fund = f.name;
+            updateRecord_(tab, r.id, r);
+          });
         });
       }
       return f;
@@ -173,7 +189,11 @@ function saveFund(input) {
  */
 function getSummary(year) {
   assertAllowed_();
-  return summarize_(readTable_('Donors'), readTable_('Donations'), readTable_('Funds'), Number(year) || Number(today_().slice(0, 4)));
+  const y = Number(year) || Number(today_().slice(0, 4));
+  const donations = readTable_('Donations');
+  const summary = summarize_(readTable_('Donors'), donations, readTable_('Funds'), y);
+  summary.grants = summarizeGrants_(readTable_('Grants'), readTable_('GrantDeadlines'), donations, y, today_());
+  return summary;
 }
 
 function summarize_(donors, donations, funds, year) {

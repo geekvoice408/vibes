@@ -14,7 +14,7 @@
   }
 
   // ---------- state ----------
-  var S = { donors: [], donations: [], funds: [], options: {}, today: '', year: 0, summary: null, picked: {} };
+  var S = { donors: [], donations: [], funds: [], grants: [], deadlines: [], options: {}, today: '', year: 0, summary: null, picked: {} };
   var MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
   var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -70,6 +70,7 @@
     if (view === 'donors') renderDonors();
     if (view === 'gifts') renderGifts();
     if (view === 'funds') renderFunds();
+    if (view === 'grants') renderGrants();
   }
   $$('.tabs button').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.view); }); });
 
@@ -82,12 +83,13 @@
   }
 
   function refreshSummary() {
-    return api('getSummary', S.year).then(function (sum) { S.summary = sum; renderOverview(); });
+    return api('getSummary', S.year).then(function (sum) { S.summary = sum; renderOverview(); renderGrants(); });
   }
 
   function reload() {
     return api('getBootstrap').then(function (data) {
       S.donors = data.donors; S.donations = data.donations; S.funds = data.funds;
+      S.grants = data.grants || []; S.deadlines = data.deadlines || [];
       S.options = data.options; S.today = data.today;
       if (!S.year) S.year = Number(S.today.slice(0, 4));
       fillStaticSelects();
@@ -170,6 +172,257 @@
     q.hidden = !s.unacknowledged;
     q.textContent = s.unacknowledged + (s.unacknowledged === 1 ? ' gift needs' : ' gifts need') + ' a thank-you';
   }
+
+  // ---------- grants ----------
+  var AWARDED = ['Awarded', 'Active', 'Closed'];
+  function grantById(id) { return S.grants.filter(function (g) { return g.id === id; })[0]; }
+  function receivedFor(id) {
+    return S.donations.filter(function (d) { return d.grantId === id; }).reduce(function (t, d) { return t + d.amount; }, 0);
+  }
+  function statusTag(st) { return '<span class="status s-' + esc(st) + '">' + esc(st) + '</span>'; }
+  function relDay(iso) {
+    var a = new Date(S.today + 'T00:00:00Z'), b = new Date(iso + 'T00:00:00Z');
+    var n = Math.round((b - a) / 86400000);
+    if (n === 0) return 'Today';
+    if (n === 1) return 'Tomorrow';
+    if (n < 0) return (-n) + (n === -1 ? ' day' : ' days') + ' overdue';
+    if (n <= 14) return 'In ' + n + ' days';
+    return fmtDate(iso);
+  }
+  function nextDeadline(grantId) {
+    return S.deadlines.filter(function (d) { return d.grantId === grantId && !d.done; })
+      .sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : 1; })[0];
+  }
+  function deadlineItem(d, opts) {
+    var g = grantById(d.grantId);
+    var overdue = !d.done && d.dueDate < S.today;
+    return '<li class="' + (overdue ? 'overdue' : '') + (d.done ? ' done' : '') + '">' +
+      '<input type="checkbox" data-dl-done="' + esc(d.id) + '"' + (d.done ? ' checked' : '') + ' aria-label="Mark ' + esc(d.kind) + ' done">' +
+      '<span class="dl-main">' + (opts && opts.showGrant
+        ? '<button class="link" data-grant="' + esc(d.grantId) + '">' + esc(g ? g.title : '') + '</button><span class="dl-kind">' + esc(d.kind) + (d.notes ? ', ' + esc(d.notes) : '') + '</span>'
+        : esc(d.kind) + (d.notes ? '<span class="dl-kind">' + esc(d.notes) + '</span>' : '')) + '</span>' +
+      '<span class="dl-date" title="' + esc(fmtDate(d.dueDate)) + '">' + esc(d.done ? fmtDate(d.dueDate) : relDay(d.dueDate)) + '</span>' +
+      (opts && opts.deletable ? '<button class="link dl-x" data-dl-delete="' + esc(d.id) + '" aria-label="Remove ' + esc(d.kind) + '">Remove</button>' : '') +
+      '</li>';
+  }
+  function upcomingDeadlines() {
+    var s = S.summary && S.summary.grants;
+    return s ? s.upcomingDeadlines.map(function (u) { return S.deadlines.filter(function (d) { return d.id === u.id; })[0]; }).filter(Boolean) : [];
+  }
+
+  function renderGrants() {
+    var s = S.summary && S.summary.grants;
+    if (s) {
+      var stats = [
+        ['Waiting on decisions', s.pendingCount ? s.pendingCount + ' for ' + moneyShort(s.pendingRequested) : '0'],
+        ['Being prepared', s.inProgressCount],
+        ['Awarded in ' + S.year, moneyShort(s.awardedTotal)],
+        ['Success rate ' + S.year, s.successRate === null ? '—' : s.successRate + '%'],
+        ['Awarded, not yet received', moneyShort(s.outstanding)]
+      ];
+      $('#grantStats').innerHTML = stats.map(function (x) { return '<div><dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd></div>'; }).join('');
+      var up = upcomingDeadlines();
+      var empty = '<li class="muted">Nothing due in the next 60 days.</li>';
+      $('#grantDeadlines').innerHTML = up.length ? up.map(function (d) { return deadlineItem(d, { showGrant: true }); }).join('') : empty;
+      $('#overviewDeadlines').innerHTML = up.length ? up.slice(0, 6).map(function (d) { return deadlineItem(d, { showGrant: true }); }).join('') : empty;
+    }
+    var filter = $('#grantStatusFilter').value;
+    var groups = {
+      open: ['Prospect', 'Writing', 'Submitted', 'Awarded', 'Active'],
+      pipeline: ['Prospect', 'Writing', 'Submitted'],
+      awarded: ['Awarded', 'Active'],
+      done: ['Closed', 'Declined']
+    };
+    var order = S.options.grantStatus || [];
+    var rows = S.grants.filter(function (g) { return !filter || groups[filter].indexOf(g.status) >= 0; })
+      .sort(function (a, b) {
+        var o = order.indexOf(a.status) - order.indexOf(b.status);
+        if (o) return o;
+        var na = nextDeadline(a.id), nb = nextDeadline(b.id);
+        return (na ? na.dueDate : '9') < (nb ? nb.dueDate : '9') ? -1 : 1;
+      });
+    $('#grantRows').innerHTML = rows.map(function (g) {
+      var nd = nextDeadline(g.id);
+      var rec = receivedFor(g.id);
+      return '<tr class="clickable" data-grant="' + esc(g.id) + '">' +
+        '<td class="name-cell"><strong>' + esc(g.title) + '</strong><span class="muted">' + esc(donorName(donorById(g.funderId))) + (g.fund ? ', ' + esc(g.fund) : '') + '</span></td>' +
+        '<td>' + statusTag(g.status) + '</td>' +
+        '<td class="num">' + (g.amountRequested ? esc(moneyShort(g.amountRequested)) : '—') + '</td>' +
+        '<td class="num">' + (g.amountAwarded ? esc(moneyShort(g.amountAwarded)) : '—') + '</td>' +
+        '<td class="num">' + (AWARDED.indexOf(g.status) >= 0 ? esc(moneyShort(rec)) : '—') + '</td>' +
+        '<td>' + (nd ? '<span class="next-dl' + (nd.dueDate < S.today ? ' late' : '') + '"><span>' + esc(nd.kind) + '</span><span class="muted">' + esc(relDay(nd.dueDate)) + '</span></span>' : '<span class="muted">—</span>') + '</td></tr>';
+    }).join('');
+    var e = $('#grantEmpty');
+    e.hidden = rows.length > 0;
+    e.textContent = S.grants.length ? 'No grants with this status.' : 'No grants yet. Add the first one you are applying for or have received.';
+  }
+  $('#grantStatusFilter').addEventListener('change', renderGrants);
+
+  document.addEventListener('click', function (e) {
+    var g = e.target.closest('[data-grant]');
+    if (g && !e.target.closest('[data-dl-done]')) { e.preventDefault(); openGrantProfile(g.dataset.grant); }
+  });
+  document.addEventListener('change', function (e) {
+    var id = e.target.dataset && e.target.dataset.dlDone;
+    if (!id) return;
+    var box = e.target;
+    box.disabled = true;
+    api('setDeadlineDone', id, box.checked).then(function () {
+      toast(box.checked ? 'Marked done' : 'Marked not done');
+      return reload();
+    }).then(function () { if (grantProfileId && $('#grantProfileDialog').open) openGrantProfile(grantProfileId); })
+      .catch(function (err) { box.checked = !box.checked; box.disabled = false; toast(err.message, true); });
+  });
+
+  // Grant form
+  var grantForm = $('#grantForm');
+  var afterGrantSave = null;
+  function fillFunderOptions() {
+    var orgsFirst = S.donors.slice().sort(function (a, b) {
+      var ai = a.donorType === 'Individual' ? 1 : 0, bi = b.donorType === 'Individual' ? 1 : 0;
+      return ai - bi || donorName(a).localeCompare(donorName(b));
+    });
+    $('#funderOptions').innerHTML = orgsFirst.map(function (d) { return '<option value="' + esc(donorLabel(d)) + '"></option>'; }).join('');
+  }
+  function syncFunderId() {
+    var v = grantForm.funderLookup.value;
+    var m = S.donors.filter(function (d) { return donorLabel(d) === v; })[0];
+    grantForm.funderId.value = m ? m.id : '';
+  }
+  function openGrant(g, funderId, then) {
+    afterGrantSave = then || null;
+    grantForm.reset();
+    formError(grantForm);
+    fillFunderOptions();
+    $('#grantDialogTitle').textContent = g ? 'Edit grant' : 'Add grant';
+    grantForm.status.innerHTML = options(S.options.grantStatus, g ? g.status : 'Prospect');
+    var funds = S.funds.filter(function (f) { return f.active || (g && g.fund === f.name); }).map(function (f) { return f.name; });
+    grantForm.fund.innerHTML = options(funds, g ? g.fund : '', '—');
+    grantForm.id.value = g ? g.id : '';
+    var f = donorById(g ? g.funderId : funderId);
+    grantForm.funderLookup.value = f ? donorLabel(f) : '';
+    grantForm.funderId.value = f ? f.id : '';
+    ['title', 'applicationDue', 'submittedDate', 'decisionDate', 'startDate', 'endDate', 'funderContact', 'restrictions', 'notes']
+      .forEach(function (k) { grantForm[k].value = g ? (g[k] || '') : ''; });
+    grantForm.amountRequested.value = g && g.amountRequested ? g.amountRequested : '';
+    grantForm.amountAwarded.value = g && g.amountAwarded ? g.amountAwarded : '';
+    $('[data-delete]', grantForm).hidden = !g;
+    $('#grantDialog').showModal();
+    grantForm.title.focus();
+  }
+  grantForm.funderLookup.addEventListener('input', syncFunderId);
+  grantForm.status.addEventListener('change', function () {
+    if (AWARDED.indexOf(grantForm.status.value) >= 0 && !grantForm.amountAwarded.value && grantForm.amountRequested.value) {
+      grantForm.amountAwarded.value = grantForm.amountRequested.value;
+    }
+    if (grantForm.status.value === 'Submitted' && !grantForm.submittedDate.value) grantForm.submittedDate.value = S.today;
+    if ((AWARDED.indexOf(grantForm.status.value) >= 0 || grantForm.status.value === 'Declined') && !grantForm.decisionDate.value) grantForm.decisionDate.value = S.today;
+  });
+  grantForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    syncFunderId();
+    var data = {};
+    ['funderId', 'title', 'fund', 'status', 'amountRequested', 'amountAwarded', 'applicationDue', 'submittedDate', 'decisionDate', 'startDate', 'endDate', 'funderContact', 'restrictions', 'notes']
+      .forEach(function (k) { data[k] = grantForm[k].value; });
+    if (grantForm.id.value) data.id = grantForm.id.value;
+    if (!data.funderId) { formError(grantForm, grantForm.funderLookup.value ? 'No funder matches that name. Pick one from the list or add a new funder.' : 'Pick the funder for this grant.'); return; }
+    busy(grantForm, true);
+    api('saveGrant', data).then(function (saved) {
+      $('#grantDialog').close();
+      toast('Grant saved');
+      var cb = afterGrantSave;
+      return reload().then(function () { if (cb) cb(saved); });
+    }).catch(function (err) { formError(grantForm, err.message); })
+      .then(function () { busy(grantForm, false); });
+  });
+  $('[data-delete]', grantForm).addEventListener('click', function () {
+    var g = grantById(grantForm.id.value);
+    if (!confirm('Delete "' + g.title + '" and its deadlines? This can\'t be undone.')) return;
+    busy(grantForm, true);
+    api('deleteGrant', g.id).then(function () {
+      $('#grantDialog').close(); toast('Grant deleted'); return reload();
+    }).catch(function (err) { formError(grantForm, err.message); })
+      .then(function () { busy(grantForm, false); });
+  });
+  $('#newFunderFromGrant').addEventListener('click', function () {
+    var keep = grantForm.id.value ? null : grantForm.title.value;
+    $('#grantDialog').close();
+    openDonor({ donorType: 'Foundation' }, function (saved) {
+      openGrant(null, saved.id);
+      if (keep) grantForm.title.value = keep;
+    });
+  });
+  $('#addGrantBtn').addEventListener('click', function () { openGrant(null); });
+
+  // Grant detail
+  var grantProfileId = null;
+  function openGrantProfile(id) {
+    var g = grantById(id);
+    if (!g) return;
+    grantProfileId = id;
+    var f = donorById(g.funderId);
+    $('#grantProfileTitle').textContent = g.title;
+    $('#grantProfileSub').innerHTML = statusTag(g.status) + ' <button class="link" data-profile="' + esc(g.funderId) + '">' + esc(donorName(f)) + '</button>' + (g.fund ? ', ' + esc(g.fund) : '');
+    var period = g.startDate || g.endDate ? [fmtDate(g.startDate), fmtDate(g.endDate)].filter(Boolean).join(' to ') : '';
+    var facts = [
+      ['Application due', fmtDate(g.applicationDue)], ['Submitted', fmtDate(g.submittedDate)], ['Decision', fmtDate(g.decisionDate)],
+      ['Grant period', period], ['Contact', g.funderContact], ['Restrictions and terms', g.restrictions], ['Notes', g.notes]
+    ].filter(function (x) { return x[1]; });
+    $('#grantFacts').innerHTML = facts.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd>'; }).join('') || '<dd class="muted">No dates entered yet.</dd>';
+    var payments = S.donations.filter(function (d) { return d.grantId === id; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var rec = payments.reduce(function (t, d) { return t + d.amount; }, 0);
+    var awarded = AWARDED.indexOf(g.status) >= 0;
+    var moneyHtml = '<div class="money-row"><div><span>Requested</span><strong>' + esc(g.amountRequested ? moneyShort(g.amountRequested) : '—') + '</strong></div>';
+    if (awarded) {
+      var pct = g.amountAwarded ? Math.min(100, Math.round((rec / g.amountAwarded) * 100)) : 0;
+      moneyHtml += '<div><span>Awarded</span><strong>' + esc(moneyShort(g.amountAwarded)) + '</strong></div><div><span>Received</span><strong>' + esc(moneyShort(rec)) + '</strong></div></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + pct + '%"></div></div>' +
+        '<div class="meter-goal">' + (rec > g.amountAwarded ? esc(moneyShort(rec - g.amountAwarded)) + ' more than awarded. Check the payments or update the award.' : rec === g.amountAwarded ? 'Fully received' : esc(moneyShort(g.amountAwarded - rec)) + ' still to come') + '</div>';
+    } else {
+      moneyHtml += '</div>';
+    }
+    $('#grantMoney').innerHTML = moneyHtml;
+    $('#grantPayments').innerHTML = payments.length ? payments.map(function (d) {
+      return '<tr><td>' + esc(fmtDate(d.date)) + '</td><td class="num">' + esc(money(d.amount)) + '</td><td>' + esc(d.method || '') + '</td><td>' +
+        (d.acknowledged ? 'Yes' : '<span class="tag warn">Not yet</span>') + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="muted">' + (awarded ? 'No payments recorded yet.' : 'Payments can be recorded once the grant is awarded.') + '</td></tr>';
+    var dls = S.deadlines.filter(function (d) { return d.grantId === id; }).sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : 1; });
+    $('#grantProfileDeadlines').innerHTML = dls.length ? dls.map(function (d) { return deadlineItem(d, { deletable: true }); }).join('') : '<li class="muted">No deadlines yet. Add report and renewal dates below.</li>';
+    var df = $('#deadlineForm');
+    df.kind.innerHTML = options(S.options.deadlineKind, awarded ? 'Interim report' : 'Application');
+    $('#deadlineError').hidden = true;
+    $('#grantProfilePay').hidden = !awarded;
+    var dlg = $('#grantProfileDialog');
+    if (!dlg.open) dlg.showModal();
+  }
+  $('#grantProfileDeadlines').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-dl-delete]');
+    if (!b) return;
+    api('deleteDeadline', b.dataset.dlDelete).then(function () { toast('Deadline removed'); return reload(); })
+      .then(function () { openGrantProfile(grantProfileId); })
+      .catch(function (err) { toast(err.message, true); });
+  });
+  $('#deadlineForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var df = this, err = $('#deadlineError');
+    var btn = $('button', df);
+    btn.disabled = true;
+    api('saveDeadline', { grantId: grantProfileId, kind: df.kind.value, dueDate: df.dueDate.value, notes: df.notes.value })
+      .then(function () { df.dueDate.value = ''; df.notes.value = ''; err.hidden = true; toast('Deadline added'); return reload(); })
+      .then(function () { openGrantProfile(grantProfileId); })
+      .catch(function (x) { err.textContent = x.message; err.hidden = false; })
+      .then(function () { btn.disabled = false; });
+  });
+  $('#grantProfileEdit').addEventListener('click', function () {
+    var g = grantById(grantProfileId);
+    $('#grantProfileDialog').close();
+    openGrant(g, null, function () { openGrantProfile(grantProfileId); });
+  });
+  $('#grantProfilePay').addEventListener('click', function () {
+    var g = grantById(grantProfileId);
+    $('#grantProfileDialog').close();
+    openGift(null, g.funderId, { grantId: g.id, fund: g.fund, type: 'Grant', method: 'ACH / Bank transfer' }, function () { openGrantProfile(g.id); });
+  });
 
   $('#thankQueueLink').addEventListener('click', function () {
     $('#needsThanks').checked = true;
@@ -316,16 +569,17 @@
     afterDonorSave = then || null;
     donorForm.reset();
     formError(donorForm);
-    $('#donorDialogTitle').textContent = d ? 'Edit donor' : 'Add donor';
+    var editing = !!(d && d.id);
+    $('#donorDialogTitle').textContent = editing ? 'Edit donor' : (d && d.donorType && d.donorType !== 'Individual' ? 'Add funder' : 'Add donor');
     donorForm.donorType.innerHTML = options(S.options.donorType, d ? d.donorType : 'Individual');
     donorForm.preferredContact.innerHTML = options(S.options.preferredContact, d ? d.preferredContact : '', '—');
     ['id', 'firstName', 'lastName', 'organization', 'email', 'phone', 'address', 'city', 'state', 'zip', 'tribalAffiliation', 'notes']
       .forEach(function (k) { donorForm[k].value = d ? (d[k] || '') : ''; });
     donorForm.anonymous.checked = !!(d && d.anonymous);
     donorForm.doNotContact.checked = !!(d && d.doNotContact);
-    $('[data-delete]', donorForm).hidden = !d;
+    $('[data-delete]', donorForm).hidden = !editing;
     $('#donorDialog').showModal();
-    (d ? donorForm.firstName : donorForm.firstName).focus();
+    (d && !editing && d.donorType !== 'Individual' ? donorForm.organization : donorForm.firstName).focus();
   }
   donorForm.addEventListener('submit', function (e) {
     e.preventDefault();
@@ -371,20 +625,39 @@
     var v = giftForm.donorLookup.value;
     var match = S.donors.filter(function (d) { return donorLabel(d) === v; })[0];
     giftForm.donorId.value = match ? match.id : '';
+    syncGrantPick();
   }
+  function syncGrantPick(selected) {
+    var donorId = giftForm.donorId.value;
+    var cur = selected !== undefined ? selected : giftForm.grantId.value;
+    var list = S.grants.filter(function (g) { return g.funderId === donorId && (AWARDED.indexOf(g.status) >= 0 || g.id === cur); });
+    var show = giftForm.type.value === 'Grant' && list.length > 0;
+    giftForm.grantId.innerHTML = '<option value="">Not tied to a grant</option>' + list.map(function (g) {
+      return '<option value="' + esc(g.id) + '"' + (g.id === cur ? ' selected' : '') + '>' + esc(g.title) + '</option>';
+    }).join('');
+    if (!show) giftForm.grantId.value = '';
+    $('[data-grant-pick]', giftForm).hidden = !show;
+  }
+  giftForm.grantId.addEventListener('change', function () {
+    var g = grantById(giftForm.grantId.value);
+    if (g && g.fund) giftForm.fund.value = g.fund;
+  });
   function syncInKind() {
     var on = giftForm.type.value === 'In-kind' || giftForm.method.value === 'In-kind';
     $('[data-inkind]', giftForm).hidden = !on;
   }
-  function openGift(g, donorId) {
+  var afterGiftSave = null;
+  function openGift(g, donorId, preset, then) {
+    preset = preset || {};
+    afterGiftSave = then || null;
     giftForm.reset();
     formError(giftForm);
     fillDonorOptions();
     $('#giftDialogTitle').textContent = g ? 'Edit gift' : 'Record a gift';
     var activeFunds = S.funds.filter(function (f) { return f.active || (g && g.fund === f.name); }).map(function (f) { return f.name; });
-    giftForm.fund.innerHTML = options(activeFunds, g ? g.fund : activeFunds[0]);
-    giftForm.type.innerHTML = options(S.options.donationType, g ? g.type : 'One-time gift');
-    giftForm.method.innerHTML = options(S.options.method, g ? g.method : '', '—');
+    giftForm.fund.innerHTML = options(activeFunds, g ? g.fund : (preset.fund && activeFunds.indexOf(preset.fund) >= 0 ? preset.fund : activeFunds[0]));
+    giftForm.type.innerHTML = options(S.options.donationType, g ? g.type : (preset.type || 'One-time gift'));
+    giftForm.method.innerHTML = options(S.options.method, g ? g.method : (preset.method || ''), '—');
     giftForm.id.value = g ? g.id : '';
     var d = donorById(g ? g.donorId : donorId);
     giftForm.donorLookup.value = d ? donorLabel(d) : '';
@@ -394,12 +667,13 @@
     ['campaign', 'inKindDescription', 'receiptNumber', 'notes'].forEach(function (k) { giftForm[k].value = g ? (g[k] || '') : ''; });
     giftForm.acknowledged.checked = !!(g && g.acknowledged);
     $('[data-delete]', giftForm).hidden = !g;
+    syncGrantPick(g ? (g.grantId || '') : (preset.grantId || ''));
     syncInKind();
     $('#giftDialog').showModal();
     (d ? giftForm.amount : giftForm.donorLookup).focus();
   }
   giftForm.donorLookup.addEventListener('input', syncDonorId);
-  giftForm.type.addEventListener('change', syncInKind);
+  giftForm.type.addEventListener('change', function () { syncInKind(); syncGrantPick(); });
   giftForm.method.addEventListener('change', syncInKind);
   giftForm.addEventListener('submit', function (e) {
     e.preventDefault();
@@ -409,7 +683,8 @@
       fund: giftForm.fund.value, type: giftForm.type.value, method: giftForm.method.value,
       campaign: giftForm.campaign.value, inKindDescription: giftForm.inKindDescription.value,
       receiptNumber: giftForm.receiptNumber.value, notes: giftForm.notes.value,
-      acknowledged: giftForm.acknowledged.checked
+      acknowledged: giftForm.acknowledged.checked,
+      grantId: giftForm.grantId.value
     };
     if (giftForm.id.value) data.id = giftForm.id.value;
     if (!data.donorId) { formError(giftForm, giftForm.donorLookup.value ? 'No donor matches that name. Pick one from the list or add a new donor.' : 'Pick a donor for this gift.'); return; }
@@ -417,7 +692,8 @@
     api('saveDonation', data).then(function () {
       $('#giftDialog').close();
       toast('Gift saved');
-      return reload();
+      var cb = afterGiftSave;
+      return reload().then(function () { if (cb) cb(); });
     }).catch(function (err) { formError(giftForm, err.message); })
       .then(function () { busy(giftForm, false); });
   });
@@ -485,6 +761,12 @@
       return '<tr><td>' + esc(fmtDate(g.date)) + '</td><td class="num">' + esc(money(g.amount)) + '</td><td>' + esc(g.fund) + '</td><td>' +
         (g.acknowledged ? 'Yes' : '<span class="tag warn">Not yet</span>') + '</td></tr>';
     }).join('') : '<tr><td colspan="4" class="muted">No gifts recorded yet.</td></tr>';
+    var dg = S.grants.filter(function (g) { return g.funderId === id; });
+    $('#profileGrantsWrap').hidden = !dg.length;
+    $('#profileGrants').innerHTML = dg.map(function (g) {
+      return '<li><span><button class="link" data-grant="' + esc(g.id) + '">' + esc(g.title) + '</button> ' + statusTag(g.status) + '</span><span>' +
+        esc(moneyShort(g.amountAwarded || g.amountRequested)) + '</span></li>';
+    }).join('');
     var dlg = $('#profileDialog');
     if (!dlg.open) dlg.showModal();
   }

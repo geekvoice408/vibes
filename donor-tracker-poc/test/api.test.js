@@ -12,7 +12,7 @@ function fresh(opts) {
 
 test('setup creates tabs, headers, and default funds, and is safe to re-run', () => {
   const gas = fresh();
-  assert.deepEqual(gas.ss.getSheets().map((s) => s.getName()), ['Donors', 'Donations', 'Funds']);
+  assert.deepEqual(gas.ss.getSheets().map((s) => s.getName()), ['Donors', 'Donations', 'Funds', 'Grants', 'GrantDeadlines']);
   assert.deepEqual(gas.ss.getSheetByName('Donors').data[0], gas.SCHEMA.Donors);
   const funds = gas.getBootstrap().funds;
   assert.equal(funds.length, 6);

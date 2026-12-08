@@ -110,12 +110,12 @@ function createGas({ user = 'staff@example.org', today } = {}) {
     : RealDate;
   vm.createContext(ctx);
   const src = path.join(__dirname, '..', 'src');
-  ['Schema.gs', 'Db.gs', 'Code.gs', 'Api.gs'].forEach((f) => {
+  ['Schema.gs', 'Db.gs', 'Code.gs', 'Api.gs', 'Grants.gs'].forEach((f) => {
     vm.runInContext(fs.readFileSync(path.join(src, f), 'utf8'), ctx, { filename: f });
   });
   // Top-level const/function declarations aren't context properties; expose them.
   const names = vm.runInContext(
-    '({getBootstrap,saveDonor,deleteDonor,saveDonation,deleteDonation,markAcknowledged,saveFund,getSummary,exportCsv,setup,loadSampleData,summarize_,SCHEMA})',
+    '({getBootstrap,saveDonor,deleteDonor,saveDonation,deleteDonation,markAcknowledged,saveFund,getSummary,exportCsv,setup,loadSampleData,loadSampleGrants,summarize_,saveGrant,deleteGrant,saveDeadline,setDeadlineDone,deleteDeadline,SCHEMA})',
     ctx
   );
   // Round-trip arguments and results through JSON, like google.script.run does.
