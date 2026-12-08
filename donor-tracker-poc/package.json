@@ -5,11 +5,16 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "preview": "node dev/preview.js",
-    "push": "clasp push",
-    "deploy": "clasp deploy --description \"donor tracker\"",
-    "open": "clasp open"
+    "push": "clasp push -f",
+    "deploy": "clasp create-deployment --description \"donor tracker\"",
+    "open": "clasp open-script"
   },
   "devDependencies": {
-    "@google/clasp": "^2.4.2"
+    "@google/clasp": "^3.4.1"
+  },
+  "overrides": {
+    "rimraf": "^6.1.4",
+    "zod": "^4.6.7",
+    "node-domexception": "npm:@nolyfill/domexception@^1.0.28"
   }
 }
