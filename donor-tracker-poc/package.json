@@ -1,0 +1,15 @@
+{
+  "name": "donor-tracker-poc",
+  "private": true,
+  "description": "Donor tracking for a Native-serving nonprofit, on Google Apps Script + Sheets",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "preview": "node dev/preview.js",
+    "push": "clasp push",
+    "deploy": "clasp deploy --description \"donor tracker\"",
+    "open": "clasp open"
+  },
+  "devDependencies": {
+    "@google/clasp": "^2.4.2"
+  }
+}
